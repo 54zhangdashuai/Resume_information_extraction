@@ -33,6 +33,7 @@ def generate_interview_questions(api_key, context, resume_text):
 """
 
     try:
+        print(f"DEBUG: Starting DeepSeek API call with model 'deepseek-chat'...")
         response = client.chat.completions.create(
             model="deepseek-chat",
             messages=[
@@ -41,6 +42,8 @@ def generate_interview_questions(api_key, context, resume_text):
             ],
             stream=False
         )
+        print("DEBUG: API call successful.")
         return response.choices[0].message.content
     except Exception as e:
+        print(f"DEBUG: API call failed: {str(e)}")
         return f"Error calling DeepSeek API: {str(e)}"
