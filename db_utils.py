@@ -26,11 +26,18 @@ def init_db():
     try:
         c.execute('SELECT interview_questions FROM resumes LIMIT 1')
     except sqlite3.OperationalError:
-        # Column doesn't exist, add it
         c.execute('ALTER TABLE resumes ADD COLUMN interview_questions TEXT')
         c.execute('ALTER TABLE resumes ADD COLUMN status TEXT DEFAULT "pending"')
-        print("Database migrated: Added interview_questions and status columns.")
-        
+    
+    # v4 Migrations: score, tags, interview_notes
+    try:
+        c.execute('SELECT score FROM resumes LIMIT 1')
+    except sqlite3.OperationalError:
+        c.execute('ALTER TABLE resumes ADD COLUMN score INTEGER DEFAULT 0')
+        c.execute('ALTER TABLE resumes ADD COLUMN tags TEXT')
+        c.execute('ALTER TABLE resumes ADD COLUMN interview_notes TEXT')
+        print("Database migrated: Added v4 columns (score, tags, interview_notes).")
+
     conn.commit()
     conn.close()
 
@@ -69,11 +76,33 @@ def update_resume_questions(resume_id, questions):
     conn.commit()
     conn.close()
 
+def update_resume_analysis(resume_id, score, tags):
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute('''
+        UPDATE resumes 
+        SET score = ?, tags = ?
+        WHERE id = ?
+    ''', (score, tags, resume_id))
+    conn.commit()
+    conn.close()
+
+def update_interview_notes(resume_id, notes):
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute('''
+        UPDATE resumes 
+        SET interview_notes = ?
+        WHERE id = ?
+    ''', (notes, resume_id))
+    conn.commit()
+    conn.close()
+
 def get_all_resumes():
     conn = sqlite3.connect(DB_PATH)
     c = conn.cursor()
     # Return basic info for list
-    c.execute('SELECT id, filename, upload_time, status FROM resumes ORDER BY upload_time DESC')
+    c.execute('SELECT id, filename, upload_time, status, score, tags FROM resumes ORDER BY upload_time DESC')
     rows = c.fetchall()
     conn.close()
     return rows

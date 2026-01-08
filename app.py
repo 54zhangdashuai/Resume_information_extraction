@@ -3,16 +3,43 @@ import pandas as pd
 import os
 import time
 from dotenv import load_dotenv
-from db_utils import init_db, save_resume, get_all_resumes, get_resume_by_id, update_resume_questions
+from db_utils import init_db, save_resume, get_all_resumes, get_resume_by_id, update_resume_questions, update_resume_analysis, update_interview_notes
 from pdf_utils import extract_text_from_pdf
 from scrubber import PrivacyScrubber
 from llm_utils import generate_interview_questions
+import re
 
 # Load environment variables
 load_dotenv()
 
 # Initialize Database
 init_db()
+
+def parse_analysis_result(text):
+    """
+    Simple parser to extract score and tags from the LLM output.
+    Expected format:
+    # 分析结果
+    - **评分**: 85
+    - **标签**: Java, Spring, 架构
+    """
+    score = 0
+    tags = ""
+    
+    try:
+        # Extract Score
+        score_match = re.search(r'\*\*评分\*\*:\s*(\d+)', text)
+        if score_match:
+            score = int(score_match.group(1))
+            
+        # Extract Tags
+        tags_match = re.search(r'\*\*标签\*\*:\s*(.*)', text)
+        if tags_match:
+            tags = tags_match.group(1).strip()
+    except Exception as e:
+        print(f"Error parsing analysis: {e}")
+        
+    return score, tags
 
 # Page Config
 st.set_page_config(page_title="DeepResume Interviewer", layout="wide")
@@ -132,6 +159,12 @@ elif mode == "👥 人员名单":
                         try:
                             context = {"identity": identity, "position": position, "focus": focus}
                             questions = generate_interview_questions(api_key, context, full_data[4])
+                            
+                            # Parse and update Score/Tags
+                            score, tags = parse_analysis_result(questions)
+                            update_resume_analysis(r_id, score, tags)
+                            
+                            # Save questions
                             update_resume_questions(r_id, questions)
                         except Exception as e:
                             st.error(f"处理 {r_name} 失败: {e}")
@@ -145,33 +178,77 @@ elif mode == "👥 人员名单":
 
         # Display Selected Resume Detail
         resume_data = get_resume_by_id(selected_id)
-        # resume_data: (id, filename, upload_time, raw_text, clean_text, interview_questions, status)
+        # resume_data: (id, filename, upload_time, raw_text, clean_text, interview_questions, status, score, tags, interview_notes)
+        # Note: Need to update get_resume_by_id in db_utils to return new columns if using * or explicit list
+        # Currently db_utils.get_resume_by_id uses SELECT * which will return all columns in order of schema
+        # Current Schema: id, filename, upload_time, raw_text, clean_text, interview_questions, status, score, tags, interview_notes
         
-        tab1, tab2 = st.tabs(["👁️ 脱敏简历", "🤖 面试题"])
+        # Display Header Info
+        st.caption(f"上传时间: {resume_data[2]} | 状态: {resume_data[6]}")
+        
+        # Score and Tags Display
+        if resume_data[7] and resume_data[7] > 0: # score
+            col_s1, col_s2 = st.columns([1, 4])
+            with col_s1:
+                st.metric("简历评分", f"{resume_data[7]}分")
+            with col_s2:
+                if resume_data[8]: # tags
+                    tags_list = resume_data[8].split(',')
+                    st.write("🏷️ **标签**:")
+                    st.write(" ".join([f"`{t.strip()}`" for t in tags_list]))
+        
+        tab1, tab2, tab3 = st.tabs(["👁️ 脱敏简历", "🤖 面试题 & 评分", "📝 面试记录"])
         
         with tab1:
-            st.caption(f"上传时间: {resume_data[2]} | 状态: {resume_data[6]}")
             st.text_area("内容预览", value=resume_data[4], height=600)
             
         with tab2:
             if resume_data[5]:
                 st.markdown(resume_data[5])
                 st.markdown("---")
-                if st.button("🔄 重新生成此人面试题"):
-                    with st.spinner("正在重新生成..."):
-                        context = {"identity": identity, "position": position, "focus": focus}
-                        questions = generate_interview_questions(api_key, context, resume_data[4])
-                        update_resume_questions(resume_data[0], questions)
-                        st.rerun()
+                # Re-generate button for individual candidate
+                if st.button("🔄 重新生成此人面试题", key=f"regen_{selected_id}"):
+                    if not api_key:
+                        st.error("请配置 API Key")
+                    else:
+                        with st.spinner("正在重新生成..."):
+                            context = {"identity": identity, "position": position, "focus": focus}
+                            questions = generate_interview_questions(api_key, context, resume_data[4])
+                            
+                            # Update Analysis
+                            score, tags = parse_analysis_result(questions)
+                            update_resume_analysis(resume_data[0], score, tags)
+                            
+                            update_resume_questions(resume_data[0], questions)
+                            st.rerun()
             else:
                 st.info("👋 暂无面试题")
-                if st.button("✨ 生成面试题"):
+                if st.button("✨ 生成面试题", key=f"gen_{selected_id}"):
                     if not api_key:
                         st.error("请配置 API Key")
                     else:
                         with st.spinner("AI 正在思考..."):
                             context = {"identity": identity, "position": position, "focus": focus}
                             questions = generate_interview_questions(api_key, context, resume_data[4])
+                            
+                            # Update Analysis
+                            score, tags = parse_analysis_result(questions)
+                            update_resume_analysis(resume_data[0], score, tags)
+                            
                             update_resume_questions(resume_data[0], questions)
                             st.rerun()
+                            
+        with tab3:
+            st.subheader("在线面试记录表")
+            # Load existing notes
+            current_notes = resume_data[9] if len(resume_data) > 9 else ""
+            
+            with st.form(key=f"notes_form_{selected_id}"):
+                notes_input = st.text_area("面试纪要 (支持 Markdown)", value=current_notes, height=400, placeholder="在此记录面试过程中的问答、候选人表现等...")
+                submit_notes = st.form_submit_button("💾 保存记录")
+                
+                if submit_notes:
+                    update_interview_notes(selected_id, notes_input)
+                    st.success("面试记录已保存！")
+                    st.rerun()
 
