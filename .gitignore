@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.pyc
+
+# Environment Variables (Keep secrets local!)
+.env
+
+# Database
+*.db
+
+# Streamlit
+.streamlit/
