@@ -56,6 +56,56 @@ class PrivacyScrubber:
 
         return scrubbed_text
 
+    def scrub_with_mapping(self, text: str) -> tuple[str, dict]:
+        """
+        Scrubs text with UNIQUE placeholders and returns a mapping to restore them.
+        Returns: (scrubbed_text, {placeholder: real_value})
+        """
+        if not text:
+            return "", {}
+            
+        mapping = {}
+        scrubbed_text = text
+        
+        # Helper to replace and record
+        def replace_and_map(match, prefix):
+            val = match.group(0)
+            # Create a unique key
+            key = f"__{prefix}_{len(mapping)}__" 
+            mapping[key] = val
+            return key
+
+        # 1. Emails
+        scrubbed_text = self.email_pattern.sub(lambda m: replace_and_map(m, "EMAIL"), scrubbed_text)
+        
+        # 2. URLs (Skip for now or handle similarly? User focused on contact info)
+        # Let's handle them to be safe
+        scrubbed_text = self.url_pattern.sub(lambda m: replace_and_map(m, "URL"), scrubbed_text)
+        
+        # 3. ID Cards
+        scrubbed_text = self.id_card_pattern.sub(lambda m: replace_and_map(m, "IDCARD"), scrubbed_text)
+        
+        # 4. Mobile Phones
+        scrubbed_text = self.mobile_pattern.sub(lambda m: replace_and_map(m, "PHONE"), scrubbed_text)
+        
+        # 5. WeChat
+        def replace_wechat_map(match):
+            full_str = match.group(0)
+            label = match.group(1)
+            val = match.group(2)
+            key = f"__{label.upper()}_{len(mapping)}__"
+            mapping[key] = val # Store just the value? Or the whole thing?
+            # Let's replace just the value part to keep context "微信: __WX_0__"
+            # But regex sub replaces the whole match. 
+            # So we map the whole string "微信: abc" -> "__WX_0__"
+            # And mapping["__WX_0__"] = "微信: abc"
+            mapping[key] = full_str
+            return key
+            
+        scrubbed_text = self.wechat_pattern.sub(replace_wechat_map, scrubbed_text)
+        
+        return scrubbed_text, mapping
+
 if __name__ == "__main__":
     # Test cases
     scrubber = PrivacyScrubber()

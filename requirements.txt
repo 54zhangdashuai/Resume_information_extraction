@@ -3,3 +3,6 @@ pymupdf
 openai
 pandas
 python-dotenv
+paddlepaddle
+paddleocr
+opencv-python-headless
